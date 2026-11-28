@@ -1,0 +1,63 @@
+name: Compilar PKG desde RAR
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  extraer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descomprimir el RAR/ZIP
+        shell: bash
+        run: |
+          sudo apt-get update -y >/dev/null 2>&1
+          sudo apt-get install -y unar p7zip-full unzip >/dev/null 2>&1 || true
+          ls -la
+          F=$(ls *.rar *.zip 2>/dev/null | head -n1)
+          [ -z "$F" ] && { echo "No hay .rar ni .zip en la raiz del repo"; exit 1; }
+          echo "Usando: $F"
+          mkdir -p /tmp/proj
+          case "$F" in
+            *.zip) unzip -q -o "$F" -d /tmp/proj ;;
+            *) unar -q -o /tmp/proj "$F" || 7z x -y -o/tmp/proj "$F" ;;
+          esac
+          M=$(find /tmp/proj -name Makefile -not -path "*/build/*" | head -n1)
+          [ -z "$M" ] && { echo "No encontre Makefile dentro del archivo"; find /tmp/proj | head -50; exit 1; }
+          echo "Proyecto en: $(dirname "$M")"
+          tar -C "$(dirname "$M")" -cf proyecto.tar .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proyecto
+          path: proyecto.tar
+
+  compilar:
+    needs: extraer
+    runs-on: ubuntu-latest
+    container: hldtux/ps3dev:latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: proyecto
+
+      - name: Compilar .self y armar .pkg
+        shell: bash
+        run: |
+          export PS3DEV=${PS3DEV:-/usr/local/ps3dev}
+          export PSL1GHT=${PSL1GHT:-$PS3DEV}
+          export PATH=$PATH:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin
+          mkdir -p proj out
+          tar -xf proyecto.tar -C proj
+          cd proj
+          make
+          make pkg
+          cp -f *.pkg *.self ../out/
+          ls -la ../out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haxcup-ps3
+          path: out/*
