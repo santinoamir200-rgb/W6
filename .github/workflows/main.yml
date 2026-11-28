@@ -1,0 +1,47 @@
+name: Compilar PKG desde RAR
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: hldtux/ps3dev:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descomprimir el RAR/ZIP
+        shell: bash
+        run: |
+          (apt-get update && apt-get install -y unar p7zip-full unzip libarchive-tools) >/dev/null 2>&1 || true
+          F=$(ls *.rar *.zip 2>/dev/null | head -n1)
+          [ -z "$F" ] && { echo "No hay .rar ni .zip en la raiz del repo"; exit 1; }
+          echo "Usando: $F"
+          mkdir -p /tmp/proj
+          case "$F" in
+            *.zip) unzip -q -o "$F" -d /tmp/proj ;;
+            *) unar -q -o /tmp/proj "$F" || 7z x -y -o/tmp/proj "$F" || bsdtar -xf "$F" -C /tmp/proj ;;
+          esac
+          M=$(find /tmp/proj -name Makefile -not -path "*/build/*" | head -n1)
+          [ -z "$M" ] && { echo "No encontre Makefile dentro del archivo"; exit 1; }
+          dirname "$M" > /tmp/projdir
+          echo "Proyecto en: $(cat /tmp/projdir)"
+
+      - name: Compilar .self y armar .pkg
+        shell: bash
+        run: |
+          export PS3DEV=${PS3DEV:-/usr/local/ps3dev}
+          export PSL1GHT=${PSL1GHT:-$PS3DEV}
+          export PATH=$PATH:$PS3DEV/bin:$PS3DEV/ppu/bin:$PS3DEV/spu/bin
+          cd "$(cat /tmp/projdir)"
+          make
+          make pkg
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp -f *.pkg *.self "$GITHUB_WORKSPACE/out/"
+          ls -la "$GITHUB_WORKSPACE/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haxcup-ps3
+          path: out/*
